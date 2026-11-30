@@ -5,7 +5,10 @@
     package="com.unity3d.player"
     xmlns:tools="http://schemas.android.com/tools">
     <application>
+        <!-- Unity 2022.3 / targetSdk 35 下，带 intent-filter 的 activity 必须显式声明 android:exported，
+             否则 manifest merger 报错：android:exported needs to be explicitly specified -->
         <activity android:name="com.unity3d.player.PrivacyActivity"
+                  android:exported="true"
                   android:theme="@style/UnityThemeSelector">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -13,6 +16,7 @@
             </intent-filter>
         </activity>
         <activity android:name="com.unity3d.player.UnityPlayerActivity"
+                  android:exported="true"
                   android:theme="@style/UnityThemeSelector">
             <meta-data android:name="unityplayer.UnityActivity" android:value="true" />
         </activity>

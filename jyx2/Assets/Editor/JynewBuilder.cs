@@ -24,6 +24,13 @@ namespace Editor
     {
         private string _tempAbDir = "ModBuild";
         private const string StreamingAssetsDir = "Assets/StreamingAssets";
+
+        /// <summary>
+        /// 额外随包发布的 MOD Id（命令行 -jynewExtraNativeMods / 环境变量 JYNEW_EXTRA_NATIVE_MODS）。
+        /// 只对本次打包生效，不修改 ModSetting.asset，因此不会改变上游默认值。
+        /// Id 大小写不敏感：ModSetting 里的 ModId 是 "JYX2"，而 AB 生成物文件名是小写 "jyx2_mod"。
+        /// </summary>
+        public static readonly HashSet<string> ExtraNativeModIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         
         #region 菜单打包：跨脚本重载的分步任务
         //
@@ -217,7 +224,7 @@ namespace Editor
                 string tempDirPath = Path.Combine(_tempAbDir, modInfo.Id + ".xml");
                 File.WriteAllText(tempDirPath, xmlContent);
                 
-                if (modConfig.IsNativeMod)
+                if (modConfig.IsNativeMod || ExtraNativeModIds.Contains(modInfo.Id))
                 {
                     string targetXmlPath = Path.Combine(StreamingAssetsDir, modInfo.Id + ".xml");
                     File.WriteAllText(targetXmlPath, xmlContent);    

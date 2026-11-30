@@ -291,6 +291,15 @@ namespace Editor
             var options = dev ? BuildOptions.Development | BuildOptions.AllowDebugging : BuildOptions.None;
             var date = DateTime.Now.ToString("yyyyMMdd");
 
+            // 额外随包 MOD（逗号/分号分隔），只对本次命令行打包生效，不改上游 ModSetting.asset
+            var extraMods = GetArg("-jynewExtraNativeMods") ?? Environment.GetEnvironmentVariable("JYNEW_EXTRA_NATIVE_MODS");
+            if (!string.IsNullOrEmpty(extraMods))
+            {
+                foreach (var id in extraMods.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+                    JynewBuilder.ExtraNativeModIds.Add(id.Trim());
+                Debug.Log($"[JynewCLI] extra native mods: {string.Join(",", JynewBuilder.ExtraNativeModIds)}");
+            }
+
             if (string.IsNullOrEmpty(platform) || string.IsNullOrEmpty(output))
             {
                 Debug.LogError("[JynewCLI] 需要参数 -jynewPlatform <windows|android|mac|ios|linux> -jynewOutput <dir>");
