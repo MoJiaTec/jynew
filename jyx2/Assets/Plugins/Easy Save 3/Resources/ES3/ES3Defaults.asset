@@ -29,34 +29,32 @@ MonoBehaviour:
     referenceMode: 2
     serializationDepthLimit: 64
     assemblyNames:
-    - Assembly-CSharp
-    - UniTask
-    - UIWidgets
     - Assembly-CSharp-firstpass
-    - UniTask.Linq
-    - UniRx
-    - MTE_script
-    - Cinemachine
-    - Animancer.Examples
-    - LeanPool
     - Animancer
-    - UniTask.DOTween
-    - Animancer.FSM
-    - LeanCommon
-    - XNode
-    - SimpleFileBrowser.Runtime
-    - UniRx.Examples
-    - Purchasing.Common
-    - Auxiliary
+    - UIWidgets
+    - Assembly-CSharp
+    - UniTask.Linq
     - NavMeshComponents
-    - UniTask.Addressables
-    - Sirenix.OdinInspector.CompatibilityLayer
-    - UniTask.TextMeshPro
+    - Animancer.Examples
+    - Cinemachine
+    - UniRx
+    - UniTask
     - XNodeEditor
     - Sirenix.OdinInspector.CompatibilityLayer.Editor
-    - UniTask.Editor
-    - Analytics
+    - Animancer.FSM
+    - SimpleFileBrowser.Runtime
+    - LeanPool
+    - MTE_script
+    - UniRx.Examples
+    - XNode
+    - LeanCommon
     - NavMeshComponentsEditor
+    - UniTask.Addressables
+    - UniTask.TextMeshPro
+    - Sirenix.OdinInspector.CompatibilityLayer
+    - Auxiliary
+    - UniTask.DOTween
+    - UniTask.Editor
     showAdvancedSettings: 0
   addMgrToSceneAutomatically: 0
   autoUpdateReferences: 1
