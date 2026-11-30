@@ -522,11 +522,28 @@ namespace CSObjectWrapEditor
             return (type.DeclaringType != null) ? isObsolete(type.DeclaringType) : false;
         }
 
+        /// <summary>
+        /// ref struct（Span&lt;T&gt;、ReadOnlySpan&lt;T&gt; 等）不能装箱、不能作为泛型参数，无法跨 Lua 边界传递。
+        /// Unity 2022 起 Object/Transform/Resources/GameObject 等新增了此类重载，需在生成时过滤。
+        /// </summary>
+        static bool isByRefLikeType(Type type)
+        {
+            if (type == null) return false;
+            if (type.IsByRef || type.IsArray || type.IsPointer) return isByRefLikeType(type.GetElementType());
+#if UNITY_2021_2_OR_NEWER || NETSTANDARD2_1_OR_GREATER || NETCOREAPP2_1_OR_GREATER
+            return type.IsByRefLike;
+#else
+            return type.IsValueType && type.GetCustomAttributes(false).Any(a => a.GetType().FullName == "System.Runtime.CompilerServices.IsByRefLikeAttribute");
+#endif
+        }
+
         static bool isMemberInBlackList(MemberInfo mb)
         {
             if (isDefined(mb, typeof(BlackListAttribute))) return true;
             if (mb is FieldInfo && (mb as FieldInfo).FieldType.IsPointer) return true;
             if (mb is PropertyInfo && (mb as PropertyInfo).PropertyType.IsPointer) return true;
+            if (mb is FieldInfo && isByRefLikeType((mb as FieldInfo).FieldType)) return true;
+            if (mb is PropertyInfo && isByRefLikeType((mb as PropertyInfo).PropertyType)) return true;
 
             foreach(var filter in memberFilters)
             {
@@ -554,6 +571,10 @@ namespace CSObjectWrapEditor
             //指针目前不支持，先过滤
             if (mb.GetParameters().Any(pInfo => pInfo.ParameterType.IsPointer)) return true;
             if (mb is MethodInfo && (mb as MethodInfo).ReturnType.IsPointer) return true;
+
+            //ref struct（Span 等）同样不支持
+            if (mb.GetParameters().Any(pInfo => isByRefLikeType(pInfo.ParameterType))) return true;
+            if (mb is MethodInfo && isByRefLikeType((mb as MethodInfo).ReturnType)) return true;
 
             foreach (var filter in memberFilters)
             {

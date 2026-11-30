@@ -115,7 +115,8 @@ namespace Jyx2Editor.BuildTool
                 EditorUtility.DisplayDialog("提示", msg, "确定");
                 return;
             }
-            var allBundles = AssetDatabase.GetAllAssetBundleNames().ToHashSet();
+            // Unity 2022 (.NET Standard 2.1) 自带 Enumerable.ToHashSet，与 Odin 的同名扩展冲突，显式构造
+            var allBundles = new HashSet<string>(AssetDatabase.GetAllAssetBundleNames());
             var modId = config.ModId.ToLower();
             var mapBundleName = GetModMapBundleName(modId);
             var modBundleName = GetModMainBundleName(modId);

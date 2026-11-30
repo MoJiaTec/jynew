@@ -46,12 +46,28 @@ namespace IFix
 
     public static class Configure
     {
+        /// <summary>
+        /// Unity 2022 编辑器域里有部分程序集（混淆/缺依赖）调用 GetTypes 会抛 ReflectionTypeLoadException，
+        /// 导致整次注入中止。这里只取可加载的类型。
+        /// </summary>
+        static IEnumerable<Type> GetLoadableTypes(Assembly assembly)
+        {
+            try
+            {
+                return assembly.GetTypes();
+            }
+            catch (ReflectionTypeLoadException e)
+            {
+                return e.Types.Where(t => t != null);
+            }
+        }
+
         //
         public static Dictionary<string, List<KeyValuePair<object, int>>> GetConfigureByTags(List<string> tags)
         {
             var types = from assembly in AppDomain.CurrentDomain.GetAssemblies()
                         where !(assembly.ManifestModule is System.Reflection.Emit.ModuleBuilder)
-                        from type in assembly.GetTypes()
+                        from type in GetLoadableTypes(assembly)
                         where type.IsDefined(typeof(ConfigureAttribute), false)
                         select type;
             var tagsMap = tags.ToDictionary(t => t, t => new List<KeyValuePair<object, int>>());
@@ -90,7 +106,7 @@ namespace IFix
         {
             var types = from assembly in AppDomain.CurrentDomain.GetAssemblies()
                         where !(assembly.ManifestModule is System.Reflection.Emit.ModuleBuilder)
-                        from type in assembly.GetTypes()
+                        from type in GetLoadableTypes(assembly)
                         where type.IsDefined(typeof(ConfigureAttribute), false)
                         select type;
 
@@ -115,7 +131,7 @@ namespace IFix
                     where !(assembly.ManifestModule is System.Reflection.Emit.ModuleBuilder)
                         && (assembly.GetName().Name == searchAssembly)
                     where assembly.CodeBase.IndexOf("ScriptAssemblies") != -1
-                    from type in assembly.GetTypes()
+                    from type in GetLoadableTypes(assembly)
                     from method in type.GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public
                         | BindingFlags.NonPublic)
                     where method.IsDefined(tagType, false)
@@ -128,7 +144,7 @@ namespace IFix
                     where !(assembly.ManifestModule is System.Reflection.Emit.ModuleBuilder)
                         && (assembly.GetName().Name == searchAssembly)
                     where assembly.CodeBase.IndexOf("ScriptAssemblies") != -1
-                    from type in assembly.GetTypes()
+                    from type in GetLoadableTypes(assembly)
                     from field in type.GetFields(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public
                         | BindingFlags.NonPublic)
                     where field.IsDefined(tagType, false)
@@ -141,7 +157,7 @@ namespace IFix
                     where !(assembly.ManifestModule is System.Reflection.Emit.ModuleBuilder)
                         && (assembly.GetName().Name == searchAssembly)
                     where assembly.CodeBase.IndexOf("ScriptAssemblies") != -1
-                    from type in assembly.GetTypes()
+                    from type in GetLoadableTypes(assembly)
                     from property in type.GetProperties(BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public
                         | BindingFlags.NonPublic)
                     where property.IsDefined(tagType, false)
@@ -154,7 +170,7 @@ namespace IFix
                     where !(assembly.ManifestModule is System.Reflection.Emit.ModuleBuilder)
                         && (assembly.GetName().Name == searchAssembly)
                     where assembly.CodeBase.IndexOf("ScriptAssemblies") != -1
-                    from type in assembly.GetTypes()
+                    from type in GetLoadableTypes(assembly)
                     where type.IsDefined(tagType, false)
                     select type
                     );

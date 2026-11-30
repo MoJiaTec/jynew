@@ -667,7 +667,11 @@
 
 			if (Font == null)
 			{
+#if UNITY_2022_2_OR_NEWER
+				Font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+#else
 				Font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+#endif
 			}
 
 			if (FontTMPro == null)

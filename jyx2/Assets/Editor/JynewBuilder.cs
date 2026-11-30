@@ -25,40 +25,143 @@ namespace Editor
         private string _tempAbDir = "ModBuild";
         private const string StreamingAssetsDir = "Assets/StreamingAssets";
         
+        #region 菜单打包：跨脚本重载的分步任务
+        //
+        // Unity 2022 起，存在挂起的脚本重载（domain reload）时 BuildPlayer 会直接失败：
+        //   "Error building Player: A domain reload is pending."
+        // 而切换平台、生成 xLua 绑定代码都会触发重载。2020 版的"一口气做完"流程因此不再可行，
+        // 这里把它拆成：切平台 ->(重载)-> 生成xLua ->(重载)-> 打AB+出包，用 SessionState 跨重载续跑。
+        //
+        private const string PendingJobKey = "Jynew.PendingBuildJob";
+
+        [Serializable]
+        private class PendingJob
+        {
+            public BuildTarget target;
+            public string outputDir;
+            public string buildFileName;
+            public BuildOptions options;
+            public bool xluaGenerated;
+        }
+
+        /// <summary>
+        /// 菜单入口：弹框选择输出目录
+        /// </summary>
         public void Build(BuildTarget target, string defaultDirName, string defaultBuildFileName, BuildOptions options = BuildOptions.None)
         {
-            _tempAbDir = Path.Combine(_tempAbDir, target.ToString());
+            string path = EditorUtility.SaveFolderPanel("选择输出目录", "..", defaultDirName);
+            if (string.IsNullOrEmpty(path))
+                return;
+            var job = new PendingJob {target = target, outputDir = path, buildFileName = defaultBuildFileName, options = options};
+            ContinueJob(job);
+        }
+
+        private static void ContinueJob(PendingJob job)
+        {
+            if (EditorUserBuildSettings.activeBuildTarget != job.target)
+            {
+                SaveJob(job);
+                Debug.Log($"[JynewBuilder] 切换平台到 {job.target}，脚本重载后自动继续打包");
+                EditorUserBuildSettings.SwitchActiveBuildTarget(BuildPipeline.GetBuildTargetGroup(job.target), job.target);
+                return;
+            }
+
+            if (!job.xluaGenerated)
+            {
+                job.xluaGenerated = true;
+                SaveJob(job);
+                Debug.Log("[JynewBuilder] 生成 xLua 绑定代码，脚本重载后自动继续打包");
+                GenerateXLua();
+                EditorUtility.RequestScriptReload();
+                return;
+            }
+
+            SessionState.EraseString(PendingJobKey);
+            new JynewBuilder().BuildTo(job.target, job.outputDir, job.buildFileName, job.options, openFolder: true, generateXLua: false);
+        }
+
+        private static void SaveJob(PendingJob job) => SessionState.SetString(PendingJobKey, JsonUtility.ToJson(job));
+
+        [InitializeOnLoadMethod]
+        private static void ResumePendingJob()
+        {
+            var json = SessionState.GetString(PendingJobKey, "");
+            if (string.IsNullOrEmpty(json) || Application.isBatchMode) return;
+            var job = JsonUtility.FromJson<PendingJob>(json);
+            // 等编辑器完全就绪再继续
+            EditorApplication.delayCall += () =>
+            {
+                if (EditorApplication.isCompiling || EditorApplication.isUpdating)
+                {
+                    ResumePendingJob();
+                    return;
+                }
+                ContinueJob(job);
+            };
+        }
+
+        [MenuItem("一键打包/取消挂起的打包任务", false, 3000)]
+        private static void CancelPendingJob()
+        {
+            SessionState.EraseString(PendingJobKey);
+            Debug.Log("[JynewBuilder] 已取消挂起的打包任务");
+        }
+        #endregion
+
+        /// <summary>
+        /// 生成 xLua 绑定代码（会产生新的 .cs，需要脚本重载后才能出包）
+        /// </summary>
+        public static void GenerateXLua()
+        {
+            Generator.GenAll();
+            AssetDatabase.Refresh();
+        }
+
+        /// <summary>
+        /// 无界面入口（命令行 / CI 使用）
+        /// 注意：调用前活动平台必须已是 target，且 xLua 代码已生成并编译（generateXLua=false），
+        /// 否则 Unity 2022 会因挂起的脚本重载拒绝出包。
+        /// </summary>
+        /// <param name="outputDir">输出目录</param>
+        /// <param name="buildFileName">产物名（iOS 为空，表示直接输出 Xcode 工程到 outputDir）</param>
+        public bool BuildTo(BuildTarget target, string outputDir, string buildFileName, BuildOptions options, bool openFolder = false, bool generateXLua = false)
+        {
+            _tempAbDir = Path.Combine("ModBuild", target.ToString());
             if (!Directory.Exists(_tempAbDir))
             {
                 Directory.CreateDirectory(_tempAbDir);
             }
             
+            string path = outputDir;
             try
             {
-                string path = EditorUtility.SaveFolderPanel("选择输出目录", "..", defaultDirName);
-                if (string.IsNullOrEmpty(path))
-                    return;
+                Directory.CreateDirectory(path);
                 
-                var targetGroup = BuildPipeline.GetBuildTargetGroup(target);
-                EditorUserBuildSettings.SwitchActiveBuildTarget(targetGroup, target);
+                if (EditorUserBuildSettings.activeBuildTarget != target)
+                {
+                    Debug.LogError($"打包失败：当前平台 {EditorUserBuildSettings.activeBuildTarget} 与目标 {target} 不一致，请先切换平台（命令行请使用匹配的 -buildTarget 启动）");
+                    return false;
+                }
                 
                 //设置版本号
                 string currentDate = DateTime.Now.ToString("yyyyMMdd");
                 PlayerSettings.bundleVersion = currentDate;
 
-                //清空StreamingAssets目录
+                //清空StreamingAssets目录（全新 clone 时该目录不存在，也要创建）
                 if (Directory.Exists(StreamingAssetsDir))
                 {
                     Directory.Delete(StreamingAssetsDir, true);
-                    Directory.CreateDirectory(StreamingAssetsDir);
                 }
+                Directory.CreateDirectory(StreamingAssetsDir);
                 
                 //生成原生MOD的索引文件
                 var nativeMods = BuildNativeModsIndexFiles(target);
 
-                //生成xlua
-                Generator.GenAll();
-                EditorUtility.RequestScriptReload();
+                //生成xlua（仅在调用方保证之后会重载的场景使用）
+                if (generateXLua)
+                {
+                    GenerateXLua();
+                }
 
                 //在临时目录生成ab包
                 GenerateAssetBundlesInTempDirectory(target);
@@ -70,16 +173,23 @@ namespace Editor
                 DoCopyNativeModFiles(nativeMods);
                 
                 //打包
-                string buildPath = Path.Combine(path, defaultBuildFileName);
-                BuildPipeline.BuildPlayer(EditorBuildSettings.scenes, buildPath, target, options);
+                string buildPath = string.IsNullOrEmpty(buildFileName) ? path : Path.Combine(path, buildFileName);
+                var report = BuildPipeline.BuildPlayer(EditorBuildSettings.scenes, buildPath, target, options);
+                if (report.summary.result != UnityEditor.Build.Reporting.BuildResult.Succeeded)
+                {
+                    Debug.LogError($"打包失败：目标平台={target} result={report.summary.result} errors={report.summary.totalErrors}");
+                    return false;
+                }
 
                 //输出
-                Debug.Log($"<color=green>打包完成！目标平台={target} 生成位置={buildPath}</color>");
-                Tools.openURL(path);
+                Debug.Log($"<color=green>打包完成！目标平台={target} 生成位置={buildPath} 大小={report.summary.totalSize / (1024 * 1024)}MB</color>");
+                if (openFolder) Tools.openURL(path);
+                return true;
             }
             catch (Exception e)
             {
                 Debug.LogError("打包失败：" + e.ToString());
+                return false;
             }
         }
 

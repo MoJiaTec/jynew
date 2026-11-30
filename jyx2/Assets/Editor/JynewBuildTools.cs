@@ -207,7 +207,7 @@ namespace Editor
         {
 #if UNITY_STANDALONE_OSX
             //支持m1芯片
-            UnityEditor.OSXStandalone.UserBuildSettings.architecture = MacOSArchitecture.x64ARM64;
+            UnityEditor.OSXStandalone.UserBuildSettings.architecture = UnityEditor.Build.OSArchitecture.x64ARM64;
 #endif
             string currentDate = DateTime.Now.ToString("yyyyMMdd");
             string outputName = $"jyxOSXBuild-{currentDate}.app";
@@ -219,7 +219,7 @@ namespace Editor
         {
 #if UNITY_STANDALONE_OSX
             //支持m1芯片
-            UnityEditor.OSXStandalone.UserBuildSettings.architecture = MacOSArchitecture.x64ARM64;
+            UnityEditor.OSXStandalone.UserBuildSettings.architecture = UnityEditor.Build.OSArchitecture.x64ARM64;
 #endif
             string currentDate = DateTime.Now.ToString("yyyyMMdd");
             string outputName = $"jyxOSXBuild-{currentDate}.app";
@@ -249,5 +249,126 @@ namespace Editor
         {
             new JynewBuilder().Build(BuildTarget.StandaloneLinux64, "LinuxBuild", "", BuildOptions.Development);
         }
+
+        /// <summary>
+        /// 命令行第 1 步：生成 xLua 绑定代码后退出。
+        /// 生成的 .cs 需要下一次启动编译进编辑器域，所以必须与出包分成两个 Unity 进程
+        /// （Unity 2022 在脚本重载挂起时拒绝出包）。推荐直接使用 Tools/build/jynew_build.sh。
+        /// </summary>
+        public static void GenerateXLuaFromCommandLine()
+        {
+            try
+            {
+                JynewBuilder.GenerateXLua();
+                Debug.Log("[JynewCLI] xLua 代码生成完成");
+                EditorApplication.Exit(0);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError("[JynewCLI] xLua 代码生成失败：" + e);
+                EditorApplication.Exit(1);
+            }
+        }
+
+        /// <summary>
+        /// 命令行第 2 步：出包（batchmode）。用法：
+        ///   Unity -batchmode -quit -projectPath jyx2 -buildTarget OSXUniversal \
+        ///     -executeMethod Editor.JynewBuildTools.GenerateXLuaFromCommandLine
+        ///   Unity -batchmode -quit -projectPath jyx2 -buildTarget OSXUniversal \
+        ///     -executeMethod Editor.JynewBuildTools.BuildFromCommandLine \
+        ///     -jynewPlatform mac -jynewOutput /abs/out [-jynewDev] [-jynewIosSdk simulator|device]
+        ///
+        /// 两步的 -buildTarget 必须与 jynewPlatform 一致（Win64 / Android / OSXUniversal / iOS / Linux64）。
+        /// jynewPlatform: windows | android | mac | ios | linux
+        /// iOS 输出为 Xcode 工程目录；jynewIosSdk 默认 device，simulator 用于模拟器验证（不需要签名）
+        /// 失败时以非 0 退出码结束，便于 CI 判断
+        /// </summary>
+        public static void BuildFromCommandLine()
+        {
+            var platform = GetArg("-jynewPlatform")?.ToLowerInvariant();
+            var output = GetArg("-jynewOutput");
+            var dev = HasArg("-jynewDev");
+            var options = dev ? BuildOptions.Development | BuildOptions.AllowDebugging : BuildOptions.None;
+            var date = DateTime.Now.ToString("yyyyMMdd");
+
+            if (string.IsNullOrEmpty(platform) || string.IsNullOrEmpty(output))
+            {
+                Debug.LogError("[JynewCLI] 需要参数 -jynewPlatform <windows|android|mac|ios|linux> -jynewOutput <dir>");
+                EditorApplication.Exit(2);
+                return;
+            }
+
+            BuildTarget target;
+            string fileName;
+            switch (platform)
+            {
+                case "windows":
+                    target = BuildTarget.StandaloneWindows64;
+                    fileName = "wuxia_launch.exe";
+                    break;
+                case "android":
+                    target = BuildTarget.Android;
+                    fileName = $"jynew-Android-{date}{(dev ? "-dev" : "")}.apk";
+                    PlayerSettings.Android.keystorePass = "123456";
+                    PlayerSettings.Android.keyaliasPass = "123456";
+                    break;
+                case "mac":
+                    target = BuildTarget.StandaloneOSX;
+                    fileName = $"jyxOSXBuild-{date}.app";
+                    break;
+                case "ios":
+                    target = BuildTarget.iOS;
+                    fileName = "";
+                    var sdk = GetArg("-jynewIosSdk")?.ToLowerInvariant() ?? "device";
+                    PlayerSettings.iOS.sdkVersion = sdk == "simulator" ? iOSSdkVersion.SimulatorSDK : iOSSdkVersion.DeviceSDK;
+                    // 工程里的 appleDeveloperTeamID 为占位值（"XiaStart game"，非合法 Team ID）。
+                    // 真机签名时通过 -jynewTeamId 或环境变量 JYNEW_APPLE_TEAM_ID 指定本机 Team，并开启自动签名；不传则保持工程设置不变
+                    var teamId = GetArg("-jynewTeamId") ?? Environment.GetEnvironmentVariable("JYNEW_APPLE_TEAM_ID");
+                    if (!string.IsNullOrEmpty(teamId))
+                    {
+                        PlayerSettings.iOS.appleDeveloperTeamID = teamId;
+                        PlayerSettings.iOS.appleEnableAutomaticSigning = true;
+                    }
+                    // Bundle Id 可覆盖（免费 Personal Team 无法使用他人已注册的 com.xiastart.wuxialaunch）
+                    var bundleId = GetArg("-jynewBundleId") ?? Environment.GetEnvironmentVariable("JYNEW_IOS_BUNDLE_ID");
+                    if (!string.IsNullOrEmpty(bundleId))
+                    {
+                        PlayerSettings.SetApplicationIdentifier(BuildTargetGroup.iOS, bundleId);
+                    }
+                    break;
+                case "linux":
+                    target = BuildTarget.StandaloneLinux64;
+                    fileName = "wuxia_launch";
+                    break;
+                default:
+                    Debug.LogError($"[JynewCLI] 不支持的平台: {platform}");
+                    EditorApplication.Exit(2);
+                    return;
+            }
+
+#if UNITY_STANDALONE_OSX
+            if (target == BuildTarget.StandaloneOSX)
+            {
+                // 同时支持 Intel 与 Apple Silicon（需以 -buildTarget OSXUniversal 启动，否则保持工程设置）
+                UnityEditor.OSXStandalone.UserBuildSettings.architecture = UnityEditor.Build.OSArchitecture.x64ARM64;
+            }
+#endif
+
+            Debug.Log($"[JynewCLI] platform={platform} target={target} output={output} dev={dev}");
+            var ok = new JynewBuilder().BuildTo(target, output, fileName, options);
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
+
+        private static string GetArg(string name)
+        {
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (args[i] == name) return args[i + 1];
+            }
+            return null;
+        }
+
+        private static bool HasArg(string name) => Environment.GetCommandLineArgs().Contains(name);
     }
 }
